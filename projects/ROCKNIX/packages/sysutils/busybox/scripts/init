@@ -763,8 +763,9 @@ mount_storage() {
       mount_part "$disk" "/storage" "rw,noatime"
     fi
   else
-    # /storage should always be writable
-    mount -t tmpfs none /storage
+    # This build has no separate STORAGE partition: /storage is a directory on
+    # the writable root filesystem, so it shares the rootfs's space and persists.
+    mkdir -p /storage
   fi
 }
 
@@ -1138,7 +1139,13 @@ prepare_sysroot() {
   progress "Preparing system"
 
   mount --move /flash /sysroot/flash
-  mount --move /storage /sysroot/storage
+
+  # /storage is normally a plain directory on the writable root, already present
+  # under /sysroot; only LIVE mode (tmpfs) actually has something to move.
+  mkdir -p /sysroot/storage
+  if mountpoint -q /storage; then
+    mount --move /storage /sysroot/storage
+  fi
 
   if [ ! -d "/sysroot/usr/lib/kernel-overlays/base/lib/modules/$(uname -r)/" -a -f "/sysroot/usr/lib/systemd/systemd" ]; then
     echo ""
@@ -1356,7 +1363,7 @@ fi
 
 BACKUP_FILE=$(ls -1 /sysroot/storage/.restore/??????????????.tar 2>/dev/null | head -n 1)
 
-if [ -f /sysroot/storage/.please_resize_me ]; then
+if [ -f /sysroot/.please_resize_me -o -f /sysroot/storage/.please_resize_me ]; then
   INIT_UNIT="--unit=fs-resize.target"
 elif [ -f /sysroot/storage/.cache/reset_oe -o -f /sysroot/storage/.cache/reset_xbmc ]; then
   INIT_UNIT="--unit=factory-reset.target"

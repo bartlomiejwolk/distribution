@@ -195,7 +195,12 @@
 
 # Root filesystem partition size in MB. SYSTEM is its own ext4 partition
 # (LABEL=SYSTEM) so the writable root is not limited by FAT32's 4 GiB file cap.
-  SYSTEM_ROOT_SIZE=5120
+# Sized so the finished image fills a 16 GB card: 32768 sectors of padding +
+# 1024 MB boot FAT + root + 1 MB GPT padding = 14741 MiB, which is just under
+# the 14908 MiB of a 15,634,268,160-byte card. Nothing grows at first boot
+# because nothing has to: parted refuses to resize a mounted partition and the
+# image carries no sfdisk/growpart/partx, so the root is written full size.
+  SYSTEM_ROOT_SIZE=13700
 
 # Default system partition offset, in sectors, eg. 2048
   SYSTEM_PART_START=32768

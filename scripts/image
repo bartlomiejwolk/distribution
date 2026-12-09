@@ -248,6 +248,10 @@ fi
 # Size it from the real content plus headroom for ext4 metadata/inodes and for
 # modifications made on the device. A file on FAT32 can never exceed 4 GiB - 1,
 # so the image is clamped to SYSTEM_EXT4_MAX_MB MB.
+# first-boot marker for fs-resize, which grows the root partition to the
+# whole card; it lives on the root filesystem now that STORAGE is gone
+touch "${BUILD}/image/system/.please_resize_me"
+
 CONTENT_MB=$(du -sm "${BUILD}/image/system" | awk '{print $1}')
 SYSTEM_EXT4_SIZE_MB=${SYSTEM_ROOT_SIZE:-5120}
 if [ "${CONTENT_MB}" -ge "${SYSTEM_EXT4_SIZE_MB}" ]; then

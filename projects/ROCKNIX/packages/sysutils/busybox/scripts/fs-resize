@@ -10,7 +10,13 @@ StartProgressLog() {
   StartProgress "$@"
 }
 
-if [ -e /storage/.please_resize_me ] ; then
+# This build has no separate STORAGE partition: the writable root filesystem
+# (LABEL=SYSTEM, partition 2) is the last partition on the card and the image is
+# written at card size, so on a normal flash there is nothing left to resize and
+# this script only clears the marker. Growing a MOUNTED root is deliberately not
+# attempted: parted refuses ("partition is being used") and the image carries no
+# sfdisk, growpart or partx, so a larger card is reported, not half-resized.
+if [ -e /.please_resize_me ] ; then
   . /usr/lib/rocknix/functions
 
   hidecursor
@@ -22,7 +28,7 @@ if [ -e /storage/.please_resize_me ] ; then
   # this sh** was never intended to be used
   # on already installed and runing system
   if [ -d /storage/.config -o -d /storage/.cache ] ; then
-    rm -f /storage/.please_resize_me
+    rm -f /.please_resize_me
     sync
     echo "Resizing is not permitted - the system has already been initialised." | tee -a $LOG
     mount -o remount,ro /flash
@@ -30,9 +36,9 @@ if [ -e /storage/.please_resize_me ] ; then
     reboot -f
   fi
 
-  # get the disk. /storage on 2nd partition
-  echo $(grep "/storage " /proc/mounts) >>$LOG
-  PART=$(grep "/storage " /proc/mounts | cut -d" " -f1 | grep '[0-9]$')
+  # get the device the root filesystem is mounted from
+  echo $(grep " / " /proc/mounts) >>$LOG
+  PART=$(grep " / " /proc/mounts | cut -d" " -f1 | grep '[0-9]$')
   PARTNUM="${PART: -1}"
 
   # get disk: /dev/sdx2 -> /dev/sdx, /dev/mmcblkxp2 -> /dev/mmcblkx
@@ -45,30 +51,25 @@ if [ -e /storage/.please_resize_me ] ; then
       ;;
   esac
 
-  rm -f /storage/.please_resize_me
-  sync
-
   echo "DISK: $DISK  PART: $PART" >>$LOG
 
-  # just in case
-  if [ ! -z "$DISK" -a ! -z "$PART" ] ; then
-    umount $PART
-
-    echo "PARTITION RESIZING IN PROGRESS"
-    echo ""
-    echo "Please do not reboot or turn off your @DISTRONAME@ device!"
-    echo ""
-
-    StartProgressLog spinner "Resizing partition...   " "parted -s -f -m $DISK resizepart $PARTNUM 100% >>$LOG 2>&1"
-    StartProgressLog spinner "Checking file system... " "e2fsck -f -p $PART >>$LOG 2>&1"
-    StartProgressLog spinner "Resizing file system... " "resize2fs $PART >>$LOG 2>&1"
-    StartProgressLog spinner "Regenerating UUIDs...   " "tune2fs $PART -U random >>$LOG 2>&1; fatlabel -i -r ${DISK}p1 >>$LOG 2>&1"
-    StartProgressLog spinner "Syncing to disk...      " "sync >>$LOG 2>&1"
-    StartProgress countdown "Rebooting in 5s...     " 5 "NOW"
-  else
-    echo "Partition was not detected - resizing aborted."
-    StartProgress countdown "Rebooting in 5s... " 5 "NOW"
+  PART_START=$(cat /sys/class/block/$(basename $PART)/start 2>/dev/null)
+  if [ -n "$PART_START" -a -n "$DISK" ] ; then
+    PART_BYTES=$(blockdev --getsize64 $PART)
+    DISK_BYTES=$(blockdev --getsize64 $DISK)
+    if [ $((PART_START * 512 + PART_BYTES)) -ge $((DISK_BYTES - 2097152)) ] ; then
+      rm -f /.please_resize_me
+      sync
+      echo "Root partition already fills the card - nothing to resize." | tee -a $LOG
+      mount -o remount,ro /flash
+      # nothing was changed, so there is nothing to reboot for
+      exit 0
+    fi
   fi
+
+  rm -f /.please_resize_me
+  sync
+  echo "Free space exists after the root partition, but this image cannot resize a mounted root." | tee -a $LOG
   mount -o remount,ro /flash
 fi
 reboot -f &>/dev/null

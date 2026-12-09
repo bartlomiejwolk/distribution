@@ -157,7 +157,7 @@ function mount_games() {
       NULL=$(cat /proc/mounts | grep -v -e "/var/media" 2>/dev/null | grep ${1})
       if [ ! "$?" = "0" ] && \
          [ -e "${1}" ] && \
-         [ ! -e "/storage/.please_resize_me" ]
+         [ ! -e "/.please_resize_me" -a ! -e "/storage/.please_resize_me" ]
       then
 
         ### Udevil shouldn't mount it this early, but just in-case.
@@ -204,7 +204,7 @@ function find_games() {
       ISMOUNTED="$(grep "${DEV}" /proc/mounts) >/dev/null 2>&1"
       if [ ! "$?" = 0 ] && \
          [ -e "${DEV}" ] && \
-         [ ! -e "/storage/.please_resize_me" ]
+         [ ! -e "/.please_resize_me" -a ! -e "/storage/.please_resize_me" ]
       then
         GAMES_DEVICE=${DEV}
         log $0 "Found ${DEV} available to mount."

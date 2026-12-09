@@ -25,7 +25,7 @@ fi
 
 DISK_START_PADDING=$(((${SYSTEM_PART_START} + 2048 - 1) / 2048))
 DISK_GPT_PADDING=1
-DISK_SIZE=$((${DISK_START_PADDING} + ${SYSTEM_SIZE} + ${SYSTEM_ROOT_SIZE} + ${STORAGE_SIZE} + ${DISK_GPT_PADDING}))
+DISK_SIZE=$((${DISK_START_PADDING} + ${SYSTEM_SIZE} + ${SYSTEM_ROOT_SIZE} + ${DISK_GPT_PADDING}))
 DISK_BASENAME="${TARGET_IMG}/${IMAGE_NAME}"
 if [ -n "${SUBDEVICE}" ]; then
   DISK_BASENAME="${DISK_BASENAME}-${SUBDEVICE}"
@@ -76,18 +76,14 @@ echo "image: creating partitions..."
 SYSTEM_PART_END=$((${SYSTEM_PART_START} + (${SYSTEM_SIZE} * 1024 * 1024 / 512) - 1))
 ROOT_PART_START=$((${SYSTEM_PART_END} + 1))
 ROOT_PART_END=$((${ROOT_PART_START} + (${SYSTEM_ROOT_SIZE} * 1024 * 1024 / 512) - 1))
-STORAGE_PART_START=$((${ROOT_PART_END} + 1))
-STORAGE_PART_END=$((${STORAGE_PART_START} + (${STORAGE_SIZE} * 1024 * 1024 / 512) - 1))
 
 if [ "${DISK_LABEL}" = "gpt" ]; then
   parted -s "${DISK}" -a min unit s mkpart system fat32 ${SYSTEM_PART_START} ${SYSTEM_PART_END}
   parted -s "${DISK}" -a min unit s mkpart system ext4 ${ROOT_PART_START} ${ROOT_PART_END}
-  parted -s "${DISK}" -a min unit s mkpart storage ext4 ${STORAGE_PART_START} ${STORAGE_PART_END}
   parted -s "${DISK}" set 1 legacy_boot on
 else
   parted -s "${DISK}" -a min unit s mkpart primary fat32 ${SYSTEM_PART_START} ${SYSTEM_PART_END}
   parted -s "${DISK}" -a min unit s mkpart primary ext4 ${ROOT_PART_START} ${ROOT_PART_END}
-  parted -s "${DISK}" -a min unit s mkpart primary ext4 ${STORAGE_PART_START} ${STORAGE_PART_END}
   parted -s "${DISK}" set 1 boot on
 fi
 sync
@@ -106,30 +102,10 @@ dd if="${TARGET_IMG}/${BUILD_NAME}.system" of="${IMG_TMP}/root.ext4" bs=1M conv=
 e2fsck -n "${IMG_TMP}/root.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
 dd if="${IMG_TMP}/root.ext4" of="${DISK}" bs=512 seek="${ROOT_PART_START}" conv=fsync,notrunc >"${SAVE_ERROR}" 2>&1 || show_error
 
-# create part2 to format and copy files
-echo "image: creating sparse file for part2..."
-STORAGE_PART_COUNT=$((${STORAGE_PART_END} - ${STORAGE_PART_START} + 1))
-sync
-dd if="${DISK}" of="${IMG_TMP}/part2.ext4" bs=512 count=0 seek="${STORAGE_PART_COUNT}" conv=fsync >"${SAVE_ERROR}" 2>&1 || show_error
-
-# create filesystem on part2
-echo "image: creating filesystem on part2..."
-mke2fs -F -q -t ext4 -T ext4 -O ^orphan_file -m 0 "${IMG_TMP}/part2.ext4"
-tune2fs -L "${DISTRO_DISKLABEL}" -U ${UUID_STORAGE} "${IMG_TMP}/part2.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
-e2fsck -n "${IMG_TMP}/part2.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
-sync
-
-# add resize mark
-mkdir "${IMG_TMP}/part2.fs"
-touch "${IMG_TMP}/part2.fs/.please_resize_me"
-echo "image: populating filesystem on part2..."
-populatefs -U -d "${IMG_TMP}/part2.fs" "${IMG_TMP}/part2.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
-sync
-e2fsck -n "${IMG_TMP}/part2.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
-
-# merge part2 into disk image
-echo "image: merging part2 into disk image..."
-dd if="${IMG_TMP}/part2.ext4" of="${DISK}" bs=512 seek="${STORAGE_PART_START}" conv=fsync,notrunc >"${SAVE_ERROR}" 2>&1 || show_error
+# There is no STORAGE partition in this build: the writable root filesystem is
+# the last partition on the card and fs-resize grows it to the whole disk on the
+# first boot. The .please_resize_me marker therefore lives on the root
+# filesystem itself (scripts/image puts it there before populatefs).
 
 # create disk image for virtual appliance
 if [ "${PROJECT}" = "Generic" ]; then
@@ -167,7 +143,7 @@ NOESCAPE 1
 
 LABEL run
   KERNEL /${KERNEL_NAME}
-  APPEND boot=LABEL=${DISTRO_BOOTLABEL} disk=LABEL=${DISTRO_DISKLABEL} portable ${EXTRA_CMDLINE}
+  APPEND boot=LABEL=${DISTRO_BOOTLABEL} portable ${EXTRA_CMDLINE}
 EOF
 
   cat << EOF > "${IMG_TMP}/grub.cfg"
@@ -175,7 +151,7 @@ set timeout="0"
 set default="Run"
 menuentry "Run" {
         search --set -f /KERNEL
-        linux /KERNEL boot=LABEL=${DISTRO_BOOTLABEL} disk=LABEL=${DISTRO_DISKLABEL} grub_portable ${EXTRA_CMDLINE}
+        linux /KERNEL boot=LABEL=${DISTRO_BOOTLABEL} grub_portable ${EXTRA_CMDLINE}
 }
 EOF
 
@@ -201,7 +177,7 @@ elif [ "${BOOTLOADER}" = "bcm2835-bootloader" ]; then
   # create bootloader configuration
   echo "image: creating bootloader configuration..."
   cat <<EOF >"${IMG_TMP}/cmdline.txt"
-boot=UUID=${UUID_SYSTEM} disk=UUID=${UUID_STORAGE} quiet ${EXTRA_CMDLINE}
+boot=UUID=${UUID_SYSTEM} quiet ${EXTRA_CMDLINE}
 EOF
 
   mcopy "${IMG_TMP}/cmdline.txt" :: >"${SAVE_ERROR}" 2>&1 || show_error

@@ -34,7 +34,7 @@ for extension in $BACKUP_EXTENSION_LIST; do
   [ -n "${BACKUP_FILE}" ] && break
 done
 
-if [ -f /storage/.please_resize_me ]; then
+if [ -f /.please_resize_me ]; then
   TARGET="fs-resize.target"
 elif [ -f /storage/.cache/reset_hard -o -f /storage/.cache/reset_soft ]; then
   TARGET="factory-reset.target"
