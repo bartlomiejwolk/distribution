@@ -765,7 +765,11 @@ mount_storage() {
   else
     # This build has no separate STORAGE partition: /storage is a directory on
     # the writable root filesystem, so it shares the rootfs's space and persists.
+    # ROCKNIX assumes /storage is a mountpoint (rocknix-memory-manager and
+    # automount's games scan both refuse without one), so bind it onto itself:
+    # mountpoint -q /storage is true again, the space is still the rootfs's.
     mkdir -p /storage
+    mount --bind /storage /storage
   fi
 }
 
