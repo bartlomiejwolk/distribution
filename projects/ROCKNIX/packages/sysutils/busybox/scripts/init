@@ -279,12 +279,11 @@ mount_part() {
 }
 
 mount_sysroot() {
-  if [ "${SYSTEM_TORAM}" = "yes" ]; then
-    cp /flash/${IMAGE_SYSTEM} /dev/${IMAGE_SYSTEM}
-    mount_part "/dev/${IMAGE_SYSTEM}" "/sysroot" "ro,loop"
-  else
-    mount_part "/flash/${IMAGE_SYSTEM}" "/sysroot" "ro,loop"
-  fi
+  # This build ships a WRITABLE system root: SYSTEM is its own ext4 partition
+  # (LABEL=SYSTEM, always partition 2), mounted read-write directly at /sysroot.
+  # There is no squashfs image inside the FAT partition and no loop device, so
+  # the root filesystem is not limited to a 4 GiB file on FAT32.
+  mount_part "LABEL=SYSTEM" "/sysroot" "rw,noatime"
 
   if [ -f /flash/post-sysroot.sh ]; then
     . /flash/post-sysroot.sh
@@ -1012,7 +1011,7 @@ check_update() {
 
   sync
 
-  if [ ! -b "/${IMAGE_KERNEL}" -a ! -f "/flash/${IMAGE_KERNEL}" ] || [ ! -f "/flash/${IMAGE_SYSTEM}" ]; then
+  if [ ! -b "/${IMAGE_KERNEL}" -a ! -f "/flash/${IMAGE_KERNEL}" ]; then
     echo "Missing (target) ${IMAGE_KERNEL} or ${IMAGE_SYSTEM}!"
     do_cleanup
     StartProgress countdown "Normal startup in 30s... " 30 "NOW"

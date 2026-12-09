@@ -18,9 +18,14 @@ if [ -z "${SYSTEM_SIZE}" -o -z "${SYSTEM_PART_START}" ]; then
   exit 1
 fi
 
+if [ -z "${SYSTEM_ROOT_SIZE}" ]; then
+  echo "mkimage: SYSTEM_ROOT_SIZE must be configured!"
+  exit 1
+fi
+
 DISK_START_PADDING=$(((${SYSTEM_PART_START} + 2048 - 1) / 2048))
 DISK_GPT_PADDING=1
-DISK_SIZE=$((${DISK_START_PADDING} + ${SYSTEM_SIZE} + ${STORAGE_SIZE} + ${DISK_GPT_PADDING}))
+DISK_SIZE=$((${DISK_START_PADDING} + ${SYSTEM_SIZE} + ${SYSTEM_ROOT_SIZE} + ${STORAGE_SIZE} + ${DISK_GPT_PADDING}))
 DISK_BASENAME="${TARGET_IMG}/${IMAGE_NAME}"
 if [ -n "${SUBDEVICE}" ]; then
   DISK_BASENAME="${DISK_BASENAME}-${SUBDEVICE}"
@@ -69,15 +74,19 @@ sync
 echo "image: creating partitions..."
 
 SYSTEM_PART_END=$((${SYSTEM_PART_START} + (${SYSTEM_SIZE} * 1024 * 1024 / 512) - 1))
-STORAGE_PART_START=$((${SYSTEM_PART_END} + 1))
+ROOT_PART_START=$((${SYSTEM_PART_END} + 1))
+ROOT_PART_END=$((${ROOT_PART_START} + (${SYSTEM_ROOT_SIZE} * 1024 * 1024 / 512) - 1))
+STORAGE_PART_START=$((${ROOT_PART_END} + 1))
 STORAGE_PART_END=$((${STORAGE_PART_START} + (${STORAGE_SIZE} * 1024 * 1024 / 512) - 1))
 
 if [ "${DISK_LABEL}" = "gpt" ]; then
   parted -s "${DISK}" -a min unit s mkpart system fat32 ${SYSTEM_PART_START} ${SYSTEM_PART_END}
+  parted -s "${DISK}" -a min unit s mkpart system ext4 ${ROOT_PART_START} ${ROOT_PART_END}
   parted -s "${DISK}" -a min unit s mkpart storage ext4 ${STORAGE_PART_START} ${STORAGE_PART_END}
   parted -s "${DISK}" set 1 legacy_boot on
 else
   parted -s "${DISK}" -a min unit s mkpart primary fat32 ${SYSTEM_PART_START} ${SYSTEM_PART_END}
+  parted -s "${DISK}" -a min unit s mkpart primary ext4 ${ROOT_PART_START} ${ROOT_PART_END}
   parted -s "${DISK}" -a min unit s mkpart primary ext4 ${STORAGE_PART_START} ${STORAGE_PART_END}
   parted -s "${DISK}" set 1 boot on
 fi
@@ -88,6 +97,14 @@ if [ "${BOOTLOADER}" = "syslinux" ]; then
   echo "image: writing mbr..."
   dd bs=440 count=1 conv=fsync,notrunc if="${TOOLCHAIN}/share/syslinux/gptmbr.bin" of="${DISK}" >"${SAVE_ERROR}" 2>&1 || show_error
 fi
+
+# merge the root filesystem into the second partition
+echo "image: merging writable root filesystem into partition 2..."
+ROOT_COUNT=$((${ROOT_PART_END} - ${ROOT_PART_START} + 1))
+truncate -s $((${ROOT_COUNT} * 512)) "${IMG_TMP}/root.ext4"
+dd if="${TARGET_IMG}/${BUILD_NAME}.system" of="${IMG_TMP}/root.ext4" bs=1M conv=notrunc >"${SAVE_ERROR}" 2>&1 || show_error
+e2fsck -n "${IMG_TMP}/root.ext4" >"${SAVE_ERROR}" 2>&1 || show_error
+dd if="${IMG_TMP}/root.ext4" of="${DISK}" bs=512 seek="${ROOT_PART_START}" conv=fsync,notrunc >"${SAVE_ERROR}" 2>&1 || show_error
 
 # create part2 to format and copy files
 echo "image: creating sparse file for part2..."
@@ -135,7 +152,7 @@ alias mmd='mmd -i "${IMG_TMP}/part1.fat"'
 echo "image: creating filesystem on part1..."
 
 if [ "${BOOTLOADER}" = "syslinux" -o "${BOOTLOADER}" = "bcm2835-bootloader" -o "${BOOTLOADER}" = "u-boot" -o "${BOOTLOADER}" = "arm-efi" -o "${BOOTLOADER}" = "qcom-abl" ]; then
-  mformat -i "${IMG_TMP}/part1.fat" -v "${DISTRO_BOOTLABEL}" -N "${UUID_SYSTEM//-/}" :: >"${SAVE_ERROR}" 2>&1 || show_error
+  mformat -F -i "${IMG_TMP}/part1.fat" -v "${DISTRO_BOOTLABEL}" -N "${UUID_SYSTEM//-/}" :: >"${SAVE_ERROR}" 2>&1 || show_error
 fi
 sync
 
@@ -232,7 +249,6 @@ elif [ "${BOOTLOADER}" = "u-boot" ]; then
 
   echo "image: copying files to part1..."
   mcopy "${TARGET_IMG}/${BUILD_NAME}.kernel" "::/${KERNEL_NAME}" >"${SAVE_ERROR}" 2>&1 || show_error
-  mcopy "${TARGET_IMG}/${BUILD_NAME}.system" ::/SYSTEM >"${SAVE_ERROR}" 2>&1 || show_error
   mcopy "${RELEASE_DIR}/target/KERNEL.md5" "::/${KERNEL_NAME}.md5" >"${SAVE_ERROR}" 2>&1 || show_error
   mcopy "${RELEASE_DIR}/target/SYSTEM.md5" ::/SYSTEM.md5 >"${SAVE_ERROR}" 2>&1 || show_error
 

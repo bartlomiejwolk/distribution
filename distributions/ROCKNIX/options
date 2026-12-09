@@ -187,7 +187,15 @@
   DISTRO_SRC="https://sources.libreelec.tv/$DISTRO_VERSION"
 
 # Default size of system partition, in MB, eg. 512
-  SYSTEM_SIZE=2048
+# Raised from 2048 for the writable-root build: /flash/SYSTEM is now an
+# uncompressed ext4 filesystem image instead of a compressed squashfs and the
+# partition must also hold KERNEL and the device trees. A single file on FAT32
+# is capped at 4 GiB - 1, which is why the ext4 image is clamped to 3900 MB.
+  SYSTEM_SIZE=1024
+
+# Root filesystem partition size in MB. SYSTEM is its own ext4 partition
+# (LABEL=SYSTEM) so the writable root is not limited by FAT32's 4 GiB file cap.
+  SYSTEM_ROOT_SIZE=5120
 
 # Default system partition offset, in sectors, eg. 2048
   SYSTEM_PART_START=32768

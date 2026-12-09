@@ -44,6 +44,7 @@ function do_mkimage() {
     UBOOT_SYSTEM="${UBOOT_SYSTEM}" \
     EXTRA_CMDLINE="${EXTRA_CMDLINE}" \
     SYSTEM_SIZE="${SYSTEM_SIZE}" \
+    SYSTEM_ROOT_SIZE="${SYSTEM_ROOT_SIZE}" \
     SYSTEM_PART_START="${SYSTEM_PART_START}" \
     STORAGE_SIZE="${STORAGE_SIZE:-32}" \
     OVA_SIZE="${OVA_SIZE}" \
@@ -241,12 +242,28 @@ if [ -z "${SQUASHFS_COMPRESSION_OPTION}" ]; then
   fi
 fi
 
-# Create squashfs file, default to gzip if no compression configured
+# Create the system image: a WRITABLE ext4 filesystem (no squashfs, no overlay).
+# /flash/SYSTEM is loop-mounted read-write at boot - see
+# packages/sysutils/busybox/scripts/init (mount_sysroot).
+# Size it from the real content plus headroom for ext4 metadata/inodes and for
+# modifications made on the device. A file on FAT32 can never exceed 4 GiB - 1,
+# so the image is clamped to SYSTEM_EXT4_MAX_MB MB.
+CONTENT_MB=$(du -sm "${BUILD}/image/system" | awk '{print $1}')
+SYSTEM_EXT4_SIZE_MB=${SYSTEM_ROOT_SIZE:-5120}
+if [ "${CONTENT_MB}" -ge "${SYSTEM_EXT4_SIZE_MB}" ]; then
+  echo "image: ERROR root filesystem content is ${CONTENT_MB}MB but SYSTEM_ROOT_SIZE is ${SYSTEM_EXT4_SIZE_MB}MB - refusing to build a truncated image" >&2
+  exit 1
+fi
+echo "image: creating writable ext4 root filesystem (${CONTENT_MB}MB content in ${SYSTEM_EXT4_SIZE_MB}MB)"
+
 echo "rm -rf \"${TARGET_IMG}/${IMAGE_NAME}.system\"" >>${FAKEROOT_SCRIPT}
-echo "${TOOLCHAIN}/bin/mksquashfs \"${BUILD}/image/system\" \"${TARGET_IMG}/${IMAGE_NAME}.system\" -noappend -comp ${SQUASHFS_COMPRESSION:-gzip} ${SQUASHFS_COMPRESSION_OPTION}" >>${FAKEROOT_SCRIPT}
+echo "truncate -s ${SYSTEM_EXT4_SIZE_MB}M \"${TARGET_IMG}/${IMAGE_NAME}.system\"" >>${FAKEROOT_SCRIPT}
+echo "mke2fs -F -q -t ext4 -T ext4 -O ^orphan_file -m 0 -L SYSTEM \"${TARGET_IMG}/${IMAGE_NAME}.system\"" >>${FAKEROOT_SCRIPT}
+echo "populatefs -U -d \"${BUILD}/image/system\" \"${TARGET_IMG}/${IMAGE_NAME}.system\" || exit 1" >>${FAKEROOT_SCRIPT}
+echo "e2fsck -n \"${TARGET_IMG}/${IMAGE_NAME}.system\" >/dev/null 2>&1 || true" >>${FAKEROOT_SCRIPT}
 
 # Run fakeroot
-${TOOLCHAIN}/bin/fakeroot -- ${FAKEROOT_SCRIPT}
+${TOOLCHAIN}/bin/fakeroot -- ${FAKEROOT_SCRIPT} || { echo "image: ERROR populating the root filesystem failed - no image produced" >&2; exit 1; }
 rm -rf ${FAKEROOT_SCRIPT}
 
 # Set permissions
