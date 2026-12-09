@@ -74,9 +74,11 @@ if [[ "${HW_DEVICE,,}" =~ rk3588|sm4450|sm6115|sm8|s922x|g12b|rk3399 ]]; then
 fi
 
 # Basic mount check
-if ! mountpoint -q /storage; then
+# /storage is a plain directory on the writable root (no STORAGE partition),
+# so test that it exists and is usable, not that it is a mountpoint.
+if [ ! -d /storage ]; then
     if [[ "$*" != *"--help"* ]]; then
-        logger -t memory-manager "Error: /storage is not mounted."
+        logger -t memory-manager "Error: /storage is missing."
         exit 1
     fi
 fi
